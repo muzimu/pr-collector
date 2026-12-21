@@ -9,10 +9,12 @@ import (
 	"pr-collector/github"
 	"sort"
 	"strconv"
+	"strings"
 	texttemplate "text/template"
+	"unicode/utf8"
 )
 
-//go:embed tmpl/svg/*.svg
+//go:embed tmpl/svg/*.svg tmpl/svg/*.tmpl
 var svgFS embed.FS
 
 //go:embed tmpl/html/*.html
@@ -24,13 +26,14 @@ var embeddedStaticFS embed.FS
 // RepoInfo 单仓库摘要（用于 SVG 徽章展示 Top N）
 type RepoInfo struct {
 	Name      string
+	Label     string // 卡片中显示的仓库名
 	Stars     int
 	StarsText string // 格式化后的 star 数量（如 1.2k）
-	StarsX    int    // star 文本在 chip 内的 x 坐标
+	StarsX    int    // 星标图标在标签内的 x 坐标
 	PRCount   int
-	Width     int // chip 估算宽度
-	Offset    int // chip 在当前行中的 x 偏移
-	Row       int // chip 所在行号（从 0 开始，每行最多 3 个）
+	Width     int // 标签宽度
+	Offset    int // 标签在当前行中的 x 偏移
+	Row       int // 标签所在行号，从 0 开始
 }
 
 // SVGBadgeData SVG 模板渲染数据
@@ -57,15 +60,18 @@ type repoAgg struct {
 	prCount int
 }
 
-// truncateName 截断过长的仓库名，避免单个 chip 超出卡片宽度
+// truncateName 保留仓库名的首尾，避免长组织名把项目名完全挤掉。
 func truncateName(name string, maxLen int) string {
-	if len(name) <= maxLen {
+	chars := []rune(name)
+	if len(chars) <= maxLen {
 		return name
 	}
-	if maxLen <= 3 {
-		return name[:maxLen]
+	if maxLen <= 1 {
+		return string(chars[:maxLen])
 	}
-	return name[:maxLen-3] + "..."
+	left := (maxLen - 1) / 2
+	right := maxLen - 1 - left
+	return string(chars[:left]) + "…" + string(chars[len(chars)-right:])
 }
 
 // formatStars 将 star 数量格式化为紧凑可读字符串
@@ -93,32 +99,25 @@ func NewRenderer() (*Renderer, error) {
 func NewRendererWithScoreMaxRaw(maxRaw int) (*Renderer, error) {
 	// 自定义模板函数
 	funcMap := texttemplate.FuncMap{
-		"add": func(a, b int) int { return a + b },
 		"sub": func(a, b int) int { return a - b },
 		"mul": func(a, b int) int { return a * b },
-		"repoColor": func(i int) string {
-			colors := []string{"#ff6b6b", "#4ecdc4", "#45b7d1", "#96ceb4", "#ffeaa7", "#dfe6e9"}
-			return colors[i%len(colors)]
-		},
 	}
 
-	// 加载 SVG 模板
+	// 每个主题和共用布局单独编译，避免同名的 theme 模板相互覆盖。
 	svgTemplates := make(map[string]*texttemplate.Template)
 	entries, err := svgFS.ReadDir("tmpl/svg")
 	if err != nil {
 		return nil, fmt.Errorf("read svg template dir: %w", err)
 	}
 	for _, e := range entries {
-		if e.IsDir() {
+		if !strings.HasSuffix(e.Name(), ".svg") {
 			continue
 		}
-		tmpl, err := texttemplate.New(e.Name()).Funcs(funcMap).ParseFS(svgFS, "tmpl/svg/"+e.Name())
+		tmpl, err := texttemplate.New(e.Name()).Funcs(funcMap).ParseFS(svgFS, "tmpl/svg/*.tmpl", "tmpl/svg/"+e.Name())
 		if err != nil {
 			return nil, fmt.Errorf("parse svg template %s: %w", e.Name(), err)
 		}
-		// 提取 style 名称 (去掉 .svg 后缀)
-		style := e.Name()[:len(e.Name())-4]
-		svgTemplates[style] = tmpl
+		svgTemplates[strings.TrimSuffix(e.Name(), ".svg")] = tmpl
 	}
 
 	// 加载 HTML 模板（带自定义函数 add、sub、formatStars）
@@ -148,9 +147,9 @@ func NewRendererWithScoreMaxRaw(maxRaw int) (*Renderer, error) {
 // topN: 展示前 N 个仓库（按 Stars 降序），0 表示不展示仓库列表
 func (r *Renderer) RenderSVG(username, style string, prs []github.PRInfo, topN int) string {
 	data := SVGBadgeData{
-		Username:   username,
-		TotalPRs:   len(prs),
-		TotalRepos: 0,
+		Username: username,
+		TotalPRs: len(prs),
+		Height:   164,
 	}
 
 	// 按仓库分组，统计 Stars 和 PR 数
@@ -180,23 +179,25 @@ func (r *Renderer) RenderSVG(username, style string, prs []github.PRInfo, topN i
 			sorted = append(sorted, entry{name, ra.stars, ra.prCount})
 		}
 		sort.Slice(sorted, func(i, j int) bool {
+			if sorted[i].stars == sorted[j].stars {
+				return sorted[i].name < sorted[j].name
+			}
 			return sorted[i].stars > sorted[j].stars
 		})
 
-		// 按 topN 展示仓库，根据 chip 宽度自动换行
-		const maxRowWidth = 660 // chip 行可用宽度上限（避开右侧 trend score 列）
+		// 仓库区独占整行，卡片左右各留 32px。
+		const maxRowWidth = 800 - 2*32
 		chipLimit := min(topN, len(sorted))
 		data.TopRepos = make([]RepoInfo, chipLimit)
 		row := 0
 		offset := 0
 		for i := range chipLimit {
 			displayName := truncateName(sorted[i].name, 25)
-			nameWidth := int(float64(len(displayName)) * 7.5)
+			// 等宽字体按每字符 9px 排版，SVG 的 textLength 固定仓库名宽度。
+			nameWidth := utf8.RuneCountInString(displayName) * 9
 			starsText := formatStars(sorted[i].stars)
-			// star 区域包含 "★ " 图标与数字，按 2 个额外字符估算宽度
-			starsWidth := int(float64(len(starsText)+2) * 7.5)
-			starsX := 22 + nameWidth + 8
-			width := starsX + starsWidth + 8
+			starsX := 12 + nameWidth + 12
+			width := starsX + 20 + len(starsText)*9 + 12
 
 			// 当前行放不下时换行（第一个 chip 除外）
 			if i > 0 && offset+width > maxRowWidth {
@@ -205,7 +206,8 @@ func (r *Renderer) RenderSVG(username, style string, prs []github.PRInfo, topN i
 			}
 
 			data.TopRepos[i] = RepoInfo{
-				Name:      displayName,
+				Name:      sorted[i].name,
+				Label:     displayName,
 				Stars:     sorted[i].stars,
 				StarsText: starsText,
 				StarsX:    starsX,
@@ -214,29 +216,15 @@ func (r *Renderer) RenderSVG(username, style string, prs []github.PRInfo, topN i
 				Offset:    offset,
 				Row:       row,
 			}
-			offset += width + 8
+			offset += width + 10
 		}
+		// 首行标签高 34px，上下各留 18px，后续行间距 10px。
+		data.Height += 18 + 34 + row*44 + 18
 	}
 
-	// 自适应高度：基础 158px，每多一行 chip +28px
-	if len(data.TopRepos) > 0 {
-		maxRow := 0
-		for _, r := range data.TopRepos {
-			if r.Row > maxRow {
-				maxRow = r.Row
-			}
-		}
-		data.Height = 158 + (maxRow+1)*28
-	} else {
-		data.Height = 158
-	}
-
-	tmpl, ok := r.svgTemplates[style]
-	if !ok {
-		tmpl = r.svgTemplates["default"]
-		if tmpl == nil {
-			return r.RenderError("unknown_style")
-		}
+	tmpl := r.svgTemplate(style)
+	if tmpl == nil {
+		return r.RenderError("unknown_style")
 	}
 
 	var buf bytes.Buffer
@@ -246,24 +234,52 @@ func (r *Renderer) RenderSVG(username, style string, prs []github.PRInfo, topN i
 	return buf.String()
 }
 
-// RenderPlaceholder 渲染占位 SVG（加载中/错误状态）
+func (r *Renderer) svgTemplate(style string) *texttemplate.Template {
+	if tmpl := r.svgTemplates[style]; tmpl != nil {
+		return tmpl
+	}
+	return r.svgTemplates["default"]
+}
+
+// RenderCardStatus 按徽章主题渲染加载、空数据或失败状态。
+func (r *Renderer) RenderCardStatus(style, state string) string {
+	switch state {
+	case "loading":
+		return r.renderMessage(style, "Loading PR data...", false)
+	case "empty":
+		return r.renderMessage(style, "No pull requests found", false)
+	case "error":
+		return r.renderMessage(style, "Data fetch failed, retry later", true)
+	case "missing_username":
+		return r.renderMessage(style, "Error: missing_username", true)
+	default:
+		return r.renderMessage(style, "...", false)
+	}
+}
+
+// RenderPlaceholder 使用默认主题渲染占位 SVG。
 func (r *Renderer) RenderPlaceholder(state string) string {
-	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="120">
-  <rect width="400" height="120" rx="12" fill="#e2e8f0"/>
-  <text x="200" y="65" text-anchor="middle" fill="#718096" font-size="16" font-family="Arial,sans-serif">
-    %s
-  </text>
-</svg>`, placeholderText(state))
+	return r.RenderCardStatus("default", state)
 }
 
 // RenderError 渲染错误 SVG
 func (r *Renderer) RenderError(reason string) string {
-	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="120">
-  <rect width="400" height="120" rx="12" fill="#fed7d7"/>
-  <text x="200" y="65" text-anchor="middle" fill="#c53030" font-size="16" font-family="Arial,sans-serif">
-    Error: %s
-  </text>
-</svg>`, reason)
+	return r.renderMessage("default", "Error: "+reason, true)
+}
+
+func (r *Renderer) renderMessage(style, message string, failed bool) string {
+	data := struct {
+		Message string
+		Failed  bool
+	}{Message: message, Failed: failed}
+	var buf bytes.Buffer
+	tmpl := r.svgTemplate(style)
+	if tmpl == nil || tmpl.ExecuteTemplate(&buf, "status.tmpl", data) != nil {
+		return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="120">
+  <text x="20" y="65" fill="#c53030">%s</text>
+</svg>`, texttemplate.HTMLEscapeString(message))
+	}
+	return buf.String()
 }
 
 // HTMLTemplate 返回编译好的 HTML 模板实例
@@ -274,17 +290,4 @@ func (r *Renderer) HTMLTemplate() *htmltemplate.Template {
 // StaticFS returns versioned frontend assets embedded in the application.
 func (r *Renderer) StaticFS() fs.FS {
 	return r.staticFiles
-}
-
-func placeholderText(state string) string {
-	switch state {
-	case "loading":
-		return "Loading PR data..."
-	case "error":
-		return "Data fetch failed, retry later"
-	case "empty":
-		return "No pull requests found"
-	default:
-		return "..."
-	}
 }

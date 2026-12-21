@@ -1,0 +1,76 @@
+{{define "pr-icon"}}
+    <g fill="none" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M-7 -5V5 M7 5v-8a5 5 0 0 0-5-5H0m3.5-3.5L0-8l3.5 3.5"/>
+      <circle cx="-7" cy="-8" r="2.7"/>
+      <circle cx="-7" cy="8" r="2.7"/>
+      <circle cx="7" cy="8" r="2.7"/>
+    </g>
+{{end -}}
+{{- $score := printf "%.1f" .Score -}}
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="{{.Height}}" viewBox="0 0 800 {{.Height}}"
+     role="img" aria-labelledby="title" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title id="title">@{{.Username | html}} · {{.TotalPRs}} pull request{{if ne .TotalPRs 1}}s{{end}} across {{.TotalRepos}} {{if eq .TotalRepos 1}}repository{{else}}repositories{{end}} · Trend Score {{$score}}</title>
+  <defs>
+    {{template "theme" .}}
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#ffad3d"/>
+      <stop offset="1" stop-color="#ed5014"/>
+    </linearGradient>
+    <style>
+      .mono { font-family: 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace; }
+      .metric { font-size: 46px; font-weight: 700; letter-spacing: -1.5px; }
+      .label { font-size: 18px; font-weight: 500; }
+    </style>
+  </defs>
+  <rect class="card" x="0.5" y="0.5" width="799" height="{{sub .Height 1}}" rx="18"/>
+
+  <g transform="translate(32 22)">
+    <rect width="36" height="36" rx="10" fill="url(#accent)"/>
+    <g transform="translate(18 18)" stroke="#fff">{{template "pr-icon"}}</g>
+    <text class="primary mono" x="50" y="25" font-size="21" font-weight="600">@{{.Username | html}}</text>
+  </g>
+
+  <path class="divider" d="M235.5 78v58"/>
+  <g class="primary metric">
+    <text x="32" y="111">{{.TotalPRs}}</text>
+    <text x="280" y="111">{{.TotalRepos}}</text>
+  </g>
+  <g class="secondary label">
+    <text x="32" y="139">Pull Request{{if ne .TotalPRs 1}}s{{end}}</text>
+    <text x="280" y="139">{{if eq .TotalRepos 1}}Repository{{else}}Repositories{{end}}</text>
+  </g>
+
+  <g class="branch" fill="none" stroke-width="1.5">
+    <path d="M475 96h47c30 0 30-28 60-28h23 M532 128h18c26 0 26-26 58-26"/>
+    <path d="M727 82h17 M752 82h47 M751 79c18 0 14-32 37-32h11"/>
+    <circle cx="471" cy="96" r="4"/>
+    <circle cx="528" cy="128" r="4"/>
+    <circle cx="748" cy="82" r="4"/>
+  </g>
+  <g transform="translate(665 82)" text-anchor="middle">
+    <g fill="none" stroke-width="9">
+      <circle class="track" r="60"/>
+      <circle r="60" stroke="url(#accent)" stroke-linecap="round" transform="rotate(-90)"
+              pathLength="100" stroke-dasharray="{{$score}} 100"/>
+    </g>
+    <text class="primary" y="2" font-size="32" font-weight="700" letter-spacing="-1">{{$score}}</text>
+    <text class="secondary" y="24" font-size="14.5" font-weight="500">Trend Score</text>
+  </g>
+
+  {{- if .TopRepos}}
+  <path class="divider" d="M32 164.5h736"/>
+  <g class="mono" transform="translate(32 182)">
+    {{- range .TopRepos}}
+    <g transform="translate({{.Offset}} {{mul .Row 44}})">
+      <title>{{.Name | html}} · {{.Stars}} stars</title>
+      <rect class="repo" x="0.5" y="0.5" width="{{sub .Width 1}}" height="33" rx="9"/>
+      <text class="primary" x="12" y="22" font-size="15" textLength="{{sub .StarsX 24}}" lengthAdjust="spacingAndGlyphs">{{.Label | html}}</text>
+      <g transform="translate({{.StarsX}} 10)">
+        <path class="star" d="M7 0l2.1 4.5 4.9.7-3.5 3.5.8 4.9L7 11.3l-4.3 2.3.8-4.9L0 5.2l4.9-.7Z"/>
+        <text class="secondary" x="20" y="12" font-size="14">{{.StarsText}}</text>
+      </g>
+    </g>
+    {{- end}}
+  </g>
+  {{- end}}
+</svg>

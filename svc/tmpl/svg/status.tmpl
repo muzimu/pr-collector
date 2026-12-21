@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="120" viewBox="0 0 400 120"
+     role="img" aria-labelledby="title" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title id="title">{{.Message | html}}</title>
+  <defs>{{template "theme" .}}</defs>
+  <rect class="card" x="0.5" y="0.5" width="399" height="119" rx="16"/>
+  <g transform="translate(200 42)" stroke-linecap="round" stroke-linejoin="round">
+    {{- if .Failed}}
+    <circle r="19" fill="#ef5350" fill-opacity="0.13"/>
+    <path d="M0 -8v10 M0 8v0.2" stroke="#ef5350" stroke-width="3.5"/>
+    {{- else}}
+    <circle r="19" fill="#f98122" fill-opacity="0.14"/>
+    <g stroke="#f0781d">{{template "pr-icon"}}</g>
+    {{- end}}
+  </g>
+  <text class="primary" x="200" y="91" text-anchor="middle" font-size="17" font-weight="500">{{.Message | html}}</text>
+</svg>

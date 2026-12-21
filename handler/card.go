@@ -42,7 +42,7 @@ func (h *CardHandler) Handle(c *gin.Context) {
 
 	if username == "" {
 		h.log.Warn().Str("client_ip", c.ClientIP()).Msg("[GET /card] missing username")
-		h.writeSVG(c, h.renderer.RenderError("missing_username"))
+		h.writeSVG(c, h.renderer.RenderCardStatus(style, "missing_username"))
 		return
 	}
 
@@ -61,13 +61,13 @@ func (h *CardHandler) Handle(c *gin.Context) {
 	prs, err := h.provider.GetOrFetch(ctx, username)
 	if err != nil {
 		h.log.Error().Err(err).Str("username", username).Msg("[GET /card] fetch failed")
-		h.writeSVG(c, h.renderer.RenderPlaceholder("error"))
+		h.writeSVG(c, h.renderer.RenderCardStatus(style, "error"))
 		return
 	}
 
 	if len(prs) == 0 {
 		h.log.Info().Str("username", username).Msg("[GET /card] no PRs found")
-		h.writeSVG(c, h.renderer.RenderPlaceholder("empty"))
+		h.writeSVG(c, h.renderer.RenderCardStatus(style, "empty"))
 		return
 	}
 

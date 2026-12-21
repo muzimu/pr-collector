@@ -2,6 +2,7 @@ package svc
 
 import (
 	"bytes"
+	"encoding/xml"
 	"fmt"
 	"io/fs"
 	"strings"
@@ -79,5 +80,47 @@ func TestRendererUsesLeaderboardScore(t *testing.T) {
 	want := calculateScore(calculateRawScore(prs).raw, 100000)
 	if !strings.Contains(svg, fmt.Sprintf(">%.1f</text>", want)) {
 		t.Fatalf("rendered SVG does not contain leaderboard score %.1f", want)
+	}
+}
+
+func TestRendererSVGRepositoryRows(t *testing.T) {
+	renderer, err := NewRenderer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 两个长标签可以并排，第三个必须换行。标题应保留未截断的仓库名。
+	prs := []github.PRInfo{
+		{Repo: "owner/" + strings.Repeat("W", 30), RepoStars: 125000},
+		{Repo: "another/team-tools-and-integrations", RepoStars: 8000},
+		{Repo: "example/documentation-&-examples", RepoStars: 900},
+	}
+	for _, style := range []string{"default", "dark"} {
+		t.Run(style, func(t *testing.T) {
+			var heights [4]int
+			for top := range heights {
+				svg := renderer.RenderSVG(strings.Repeat("W", 39), style, prs, top)
+				var card struct {
+					XMLName xml.Name `xml:"svg"`
+					Height  int      `xml:"height,attr"`
+					ViewBox string   `xml:"viewBox,attr"`
+					Repos   []string `xml:"g>g>title"`
+				}
+				if err := xml.Unmarshal([]byte(svg), &card); err != nil {
+					t.Fatalf("top=%d: invalid SVG: %v", top, err)
+				}
+				if card.ViewBox != fmt.Sprintf("0 0 800 %d", card.Height) || len(card.Repos) != top {
+					t.Fatalf("top=%d: unexpected card layout: %+v", top, card)
+				}
+				for i, title := range card.Repos {
+					if !strings.HasPrefix(title, prs[i].Repo) {
+						t.Fatalf("repo %d: got title %q, want full name %q", i, title, prs[i].Repo)
+					}
+				}
+				heights[top] = card.Height
+			}
+			if heights[0] >= heights[1] || heights[1] != heights[2] || heights[2] >= heights[3] {
+				t.Fatalf("unexpected heights for 0, 1, 2 and 3 repositories: %v", heights)
+			}
+		})
 	}
 }
